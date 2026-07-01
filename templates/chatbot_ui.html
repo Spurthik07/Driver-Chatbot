@@ -1,0 +1,229 @@
+<!-- Save as templates/chatbot_ui.html -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Driver Chatbot UI</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    body {
+      margin: 0;
+      font-family: Arial;
+      background: #e0f7fa;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+    }
+    .chat-wrapper {
+      width: 750px;
+      height: 700px;
+      background: white;
+      border-radius: 16px;
+      box-shadow: 0 4px 15px rgba(0, 0, 0, 0.1);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .chat-header {
+      background: #00bcd4;
+      color: white;
+      padding: 20px;
+      font-size: 20px;
+      font-weight: bold;
+    }
+    .chatbox {
+      flex: 1;
+      padding: 20px;
+      overflow-y: auto;
+      background: #f9ffff;
+    }
+    .chat-footer {
+      padding: 14px;
+      border-top: 1px solid #ccc;
+      background: #fff;
+      display: flex;
+    }
+    .message-row {
+      display: flex;
+      margin-bottom: 12px;
+    }
+    .message-bubble {
+      padding: 12px;
+      border-radius: 12px;
+      background: #e0f7fa;
+      max-width: 80%;
+    }
+    .message.user .message-bubble {
+      background: #00acc1;
+      color: white;
+      margin-left: auto;
+    }
+    input {
+      flex: 1;
+      padding: 10px;
+      border-radius: 8px;
+      border: 1px solid #ccc;
+    }
+    button {
+      margin-left: 10px;
+      padding: 10px 16px;
+      background: #00bcd4;
+      color: white;
+      border: none;
+      border-radius: 8px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 10px;
+      font-size: 14px;
+    }
+    th {
+      background-color: #e0f7fa;
+    }
+    th, td {
+      border: 1px solid #999;
+      padding: 8px;
+      text-align: center;
+    }
+    #graph {
+      max-width: 700px;
+      margin: 20px auto;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="chat-wrapper">
+    <div class="chat-header">Driver Chatbot Assistant</div>
+    <div id="chatbox" class="chatbox"></div>
+    <canvas id="graph" width="400" height="250"></canvas>
+    <form id="chat-form" class="chat-footer">
+      <input type="text" id="user-input" placeholder="Ask a question..." required />
+      <button type="submit">Send</button>
+    </form>
+  </div>
+
+  <script>
+    const chatbox = document.getElementById("chatbox");
+    const input = document.getElementById("user-input");
+    const form = document.getElementById("chat-form");
+    const canvas = document.getElementById("graph");
+
+    function markdownTableToHTML(md) {
+      const lines = md.trim().split("\n");
+      if (lines.length < 2) return null;
+      const table = document.createElement("table");
+      const headers = lines[0].split("|").map(x => x.trim()).filter(Boolean);
+      const thead = table.insertRow();
+      headers.forEach(h => {
+        let th = document.createElement("th");
+        th.textContent = h;
+        thead.appendChild(th);
+      });
+      for (let i = 2; i < lines.length; i++) {
+        const tr = table.insertRow();
+        const cols = lines[i].split("|").map(x => x.trim()).filter(Boolean);
+        cols.forEach(c => {
+          let td = tr.insertCell();
+          td.textContent = c;
+        });
+      }
+      return table;
+    }
+
+    function addMessage(sender, content) {
+      const row = document.createElement("div");
+      row.className = `message-row message ${sender}`;
+      const bubble = document.createElement("div");
+      bubble.className = "message-bubble";
+
+      if (content.table) {
+        const tbl = document.createElement("table");
+        const headerRow = tbl.insertRow();
+        content.table.headers.forEach(h => {
+          let th = document.createElement("th");
+          th.textContent = h;
+          headerRow.appendChild(th);
+        });
+        content.table.rows.forEach(r => {
+          let tr = tbl.insertRow();
+          r.forEach(c => {
+            let td = tr.insertCell();
+            td.textContent = c;
+          });
+        });
+        bubble.appendChild(tbl);
+      } else if (typeof content.response === "string" && content.response.includes("|")) {
+        const table = markdownTableToHTML(content.response);
+        if (table) bubble.appendChild(table);
+        else bubble.textContent = content.response;
+      } else {
+        bubble.textContent = content.response || content;
+      }
+
+      row.appendChild(bubble);
+      chatbox.appendChild(row);
+      chatbox.scrollTop = chatbox.scrollHeight;
+    }
+
+    form.addEventListener("submit", async e => {
+      e.preventDefault();
+      const text = input.value.trim();
+      if (!text) return;
+      addMessage("user", text);
+      input.value = "";
+
+      const res = await fetch("/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: text })
+      });
+
+      let data;
+      try {
+        data = await res.json();
+      } catch (err) {
+        data = { response: "⚠️ Error: Server returned invalid response." };
+      }
+
+      addMessage("bot", data);
+
+      // Handle graph rendering
+      if (data.graph) {
+        const ctx = canvas.getContext("2d");
+        canvas.style.display = "block";
+
+        if (window.performanceChart) {
+          window.performanceChart.destroy();
+        }
+
+        window.performanceChart = new Chart(ctx, {
+          type: 'bar',
+          data: {
+            labels: data.graph.labels,
+            datasets: [{
+              label: 'Performance Metrics',
+              data: data.graph.values,
+              backgroundColor: ['#00796B', '#0288D1', '#F9A825', '#D32F2F', '#512DA8'],
+              borderWidth: 1
+            }]
+          },
+          options: {
+            responsive: true,
+            scales: {
+              y: {
+                beginAtZero: true
+              }
+            }
+          }
+        });
+      } else {
+        canvas.style.display = "none";
+      }
+    });
+  </script>
+</body>
+</html>
